@@ -1,0 +1,639 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 1: Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidTagList(tags) {
+      return tags is list && tags.size() <= 10 && (tags.size() == 0 || (tags[0] is string && tags[0].size() <= 60));
+    }
+
+    // Master Gate lookup against parent /couples/{coupleId}
+    function coupleDoc(coupleId) {
+      return get(/databases/$(database)/documents/couples/$(coupleId));
+    }
+
+    function isActiveCoupleMember(coupleId) {
+      let c = coupleDoc(coupleId);
+      return c != null && c.data.status == 'ACTIVE' &&
+        (c.data.partnerAId == request.auth.uid || c.data.partnerBId == request.auth.uid);
+    }
+
+    // Allows Partner A solo access while PENDING, and both partners while ACTIVE.
+    // Instant synchronous revocation when status == 'UNLINKED'.
+    function isAllowedCoupleParticipant(coupleId) {
+      let c = coupleDoc(coupleId);
+      return c != null && (
+        (c.data.status == 'ACTIVE' && (c.data.partnerAId == request.auth.uid || c.data.partnerBId == request.auth.uid)) ||
+        (c.data.status == 'PENDING' && c.data.partnerAId == request.auth.uid)
+      );
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS (Called on BOTH create and update)
+    // =========================================================================
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['id', 'displayName', 'coachingDirectness', 'intakeCompleted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'displayName', 'coachingDirectness', 'intakeCompleted', 'activeCoupleId', 'createdAt', 'updatedAt'])
+        && data.id == userId
+        && isValidId(data.id)
+        && isValidString(data.displayName, 1, 80)
+        && data.coachingDirectness is int && data.coachingDirectness >= 1 && data.coachingDirectness <= 5
+        && data.intakeCompleted is bool
+        && isOptionalString(data, 'activeCoupleId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateVaultItem(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'ownerId', 'category', 'title', 'content', 'confidenceWeight', 'lastReinforcedAt', 'deletedByUser', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'category', 'title', 'content', 'confidenceWeight', 'lastReinforcedAt', 'deletedByUser', 'graduatedAt', 'keywords', 'createdAt', 'updatedAt'])
+        && data.id == itemId
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.category in ['ATTACHMENT', 'TRIGGER', 'STRENGTH', 'BLIND_SPOT', 'COACH_NOTE', 'OVERRIDDEN_TRAIT']
+        && isValidString(data.title, 1, 180)
+        && isValidString(data.content, 1, 2000)
+        && data.confidenceWeight is number && data.confidenceWeight >= 0 && data.confidenceWeight <= 1
+        && isValidString(data.lastReinforcedAt, 1, 40)
+        && data.deletedByUser is bool
+        && isOptionalString(data, 'graduatedAt', 40)
+        && (!('keywords' in data) || data.keywords == null || isValidTagList(data.keywords))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRawPrivateVent(data, userId, ventId) {
+      return data.keys().hasAll(['id', 'threadId', 'ownerId', 'inputModality', 'arousalLevel', 'rawTranscript', 'safetyRegime', 'privateCoachingFeedback', 'createdAt'])
+        && data.keys().hasOnly(['id', 'threadId', 'ownerId', 'inputModality', 'arousalLevel', 'rawTranscript', 'safetyRegime', 'privateCoachingFeedback', 'createdAt'])
+        && data.id == ventId
+        && isValidId(data.threadId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.inputModality in ['VOICE', 'TEXT', 'CHIPS']
+        && data.arousalLevel is int && data.arousalLevel >= 1 && data.arousalLevel <= 10
+        && isValidString(data.rawTranscript, 1, 8000)
+        && data.safetyRegime in ['GREEN', 'AMBER', 'RED']
+        && data.privateCoachingFeedback is map
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPrivateChat(data, userId, chatId) {
+      return data.keys().hasAll(['id', 'ownerId', 'channel', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'channel', 'role', 'text', 'modality', 'pedagogicalPushback', 'createdAt'])
+        && data.id == chatId
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.channel in ['INTAKE', 'COACH']
+        && data.role in ['user', 'assistant']
+        && isValidString(data.text, 1, 6000)
+        && (!('modality' in data) || data.modality == null || data.modality in ['VOICE', 'TEXT', 'CHIPS'])
+        && (!('pedagogicalPushback' in data) || data.pedagogicalPushback == null || data.pedagogicalPushback is map)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMicroCheckIn(data, userId, checkInId) {
+      return data.keys().hasAll(['id', 'ownerId', 'question', 'options', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'question', 'options', 'selectedAnswer', 'createdAt', 'updatedAt'])
+        && data.id == checkInId
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidString(data.question, 1, 300)
+        && data.options is list && data.options.size() >= 1 && data.options.size() <= 6 && data.options[0] is string
+        && isOptionalString(data, 'selectedAnswer', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInviteCodeRecord(data, code) {
+      return data.keys().hasAll(['code', 'coupleId', 'partnerAId', 'partnerAName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'coupleId', 'partnerAId', 'partnerAName', 'status', 'createdAt', 'updatedAt'])
+        && data.code == code
+        && isValidInviteCode(data.code)
+        && isValidId(data.coupleId)
+        && isValidId(data.partnerAId)
+        && isValidString(data.partnerAName, 1, 80)
+        && data.status in ['PENDING', 'CLAIMED', 'REVOKED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoupleLink(data, coupleId) {
+      return data.keys().hasAll(['id', 'partnerAId', 'partnerAName', 'inviteCode', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'partnerAId', 'partnerAName', 'partnerBId', 'partnerBName', 'inviteCode', 'status', 'createdAt', 'updatedAt', 'unlinkedAt'])
+        && data.id == coupleId
+        && isValidId(data.partnerAId)
+        && isValidString(data.partnerAName, 1, 80)
+        && (!('partnerBId' in data) || data.partnerBId == null || isValidId(data.partnerBId))
+        && isOptionalString(data, 'partnerBName', 80)
+        && isValidInviteCode(data.inviteCode)
+        && data.status in ['PENDING', 'ACTIVE', 'UNLINKED']
+        && isOptionalString(data, 'unlinkedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedManualCard(data, coupleId, cardId) {
+      return data.keys().hasAll(['id', 'ownerId', 'coupleId', 'cardType', 'title', 'body', 'approvedByOwner', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'coupleId', 'cardType', 'title', 'body', 'approvedByOwner', 'createdAt', 'updatedAt'])
+        && data.id == cardId
+        && data.coupleId == coupleId
+        && isValidId(data.ownerId)
+        && data.cardType in ['STRENGTHS_UNDER_STRESS', 'HARD_CONVERSATIONS', 'REACTIVITY_TRANSLATION', 'BEST_REPAIR']
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.body, 1, 2000)
+        && data.approvedByOwner is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProposal(data, coupleId, proposalId) {
+      return data.keys().hasAll(['id', 'coupleId', 'proposerId', 'recipientId', 'proposedObservation', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'coupleId', 'proposerId', 'recipientId', 'proposedObservation', 'status', 'createdAt', 'updatedAt'])
+        && data.id == proposalId
+        && data.coupleId == coupleId
+        && isValidId(data.proposerId)
+        && isValidId(data.recipientId)
+        && data.proposerId != data.recipientId
+        && isValidString(data.proposedObservation, 1, 1500)
+        && data.status in ['PENDING', 'APPROVED', 'DECLINED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConflictThread(data, coupleId, threadId) {
+      return data.keys().hasAll(['id', 'coupleId', 'createdBy', 'title', 'topicTags', 'isPerpetualIbctMode', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'coupleId', 'createdBy', 'title', 'topicTags', 'isPerpetualIbctMode', 'perpetualDetectionReason', 'status', 'closureArtifact', 'followupDueAt', 'createdAt', 'updatedAt'])
+        && data.id == threadId
+        && data.coupleId == coupleId
+        && isValidId(data.createdBy)
+        && isValidString(data.title, 1, 200)
+        && isValidTagList(data.topicTags)
+        && data.isPerpetualIbctMode is bool
+        && isOptionalString(data, 'perpetualDetectionReason', 1000)
+        && data.status in ['INTAKE', 'EMPATHY_GATE', 'DIALOGUE', 'SOLUTIONS', 'RESOLVED_ASYNC', 'BRIDGED_OFFLINE', 'PAUSED_INDIVIDUAL']
+        && (!('closureArtifact' in data) || data.closureArtifact == null || data.closureArtifact is map)
+        && isOptionalString(data, 'followupDueAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCuratedSharedTurn(data, coupleId, turnId) {
+      return data.keys().hasAll(['id', 'threadId', 'coupleId', 'authorId', 'turnNumber', 'layeredSummary', 'requiresEmpathyGate', 'empathyVerified', 'authorApprovedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'threadId', 'coupleId', 'authorId', 'turnNumber', 'layeredSummary', 'requiresEmpathyGate', 'empathyReflectionByPartner', 'empathyVerified', 'empathyFeedback', 'authorApprovedAt', 'createdAt', 'updatedAt'])
+        && data.id == turnId
+        && isValidId(data.threadId)
+        && data.coupleId == coupleId
+        && isValidId(data.authorId)
+        && data.turnNumber is int && data.turnNumber >= 1 && data.turnNumber <= 500
+        && data.layeredSummary is map
+        && data.requiresEmpathyGate is bool
+        && isOptionalString(data, 'empathyReflectionByPartner', 2500)
+        && data.empathyVerified is bool
+        && isOptionalString(data, 'empathyFeedback', 1000)
+        && isValidString(data.authorApprovedAt, 1, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediatorInsight(data, coupleId, threadId) {
+      return data.keys().hasAll(['id', 'threadId', 'coupleId', 'issueInsight', 'processInsight', 'suggestedPaths', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'threadId', 'coupleId', 'issueInsight', 'processInsight', 'perpetualPatternSummary', 'suggestedPaths', 'updatedAt'])
+        && isValidId(data.id)
+        && data.threadId == threadId
+        && data.coupleId == coupleId
+        && isValidString(data.issueInsight, 1, 2500)
+        && isValidString(data.processInsight, 1, 2500)
+        && isOptionalString(data, 'perpetualPatternSummary', 1500)
+        && data.suggestedPaths is list && data.suggestedPaths.size() <= 8
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPositiveRitual(data, coupleId, ritualId) {
+      return data.keys().hasAll(['id', 'coupleId', 'authorId', 'ritualType', 'payload', 'sharedWithPartner', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'coupleId', 'authorId', 'ritualType', 'payload', 'sharedWithPartner', 'createdAt', 'updatedAt'])
+        && data.id == ritualId
+        && data.coupleId == coupleId
+        && isValidId(data.authorId)
+        && data.ritualType in ['PULSE', 'APPRECIATION', 'CURIOSITY']
+        && data.payload is map
+        && data.sharedWithPartner is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // 1. PRIVATE USER SUBTREE (STRICT HARD MEMORY FIREWALL: OWNER ONLY)
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'coachingDirectness', 'intakeCompleted', 'activeCoupleId', 'updatedAt']);
+      allow delete: if false;
+
+      match /vaultItems/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(itemId)
+          && isVerifiedOwner(userId)
+          && isValidPrivateVaultItem(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(itemId)
+          && isVerifiedOwner(userId)
+          && isValidPrivateVaultItem(incoming(), userId, itemId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'title', 'content', 'confidenceWeight', 'lastReinforcedAt', 'deletedByUser', 'graduatedAt', 'keywords', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(itemId) && isVerifiedOwner(userId);
+      }
+
+      match /rawVents/{ventId} {
+        allow get: if isValidId(userId) && isValidId(ventId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(ventId)
+          && isVerifiedOwner(userId)
+          && isValidRawPrivateVent(incoming(), userId, ventId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(ventId) && isVerifiedOwner(userId);
+      }
+
+      match /privateChats/{chatId} {
+        allow get: if isValidId(userId) && isValidId(chatId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(chatId)
+          && isVerifiedOwner(userId)
+          && isValidPrivateChat(incoming(), userId, chatId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(chatId) && isVerifiedOwner(userId);
+      }
+
+      match /microCheckIns/{checkInId} {
+        allow get: if isValidId(userId) && isValidId(checkInId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(checkInId)
+          && isVerifiedOwner(userId)
+          && isValidMicroCheckIn(incoming(), userId, checkInId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(checkInId)
+          && isVerifiedOwner(userId)
+          && isValidMicroCheckIn(incoming(), userId, checkInId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['selectedAnswer', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(checkInId) && isVerifiedOwner(userId);
+      }
+    }
+
+    // =========================================================================
+    // 2. INVITE CODE LOOKUP (EXACT GET ONLY — NEVER LIST)
+    // =========================================================================
+
+    match /inviteCodes/{code} {
+      allow get: if isValidInviteCode(code) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidInviteCode(code)
+        && isVerifiedUser()
+        && isValidInviteCodeRecord(incoming(), code)
+        && incoming().partnerAId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/couples/$(incoming().coupleId));
+      allow update: if isValidInviteCode(code)
+        && isVerifiedUser()
+        && isValidInviteCodeRecord(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().coupleId == existing().coupleId
+        && incoming().partnerAId == existing().partnerAId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'PENDING'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          (incoming().status == 'CLAIMED' && request.auth.uid != existing().partnerAId
+            && getAfter(/databases/$(database)/documents/couples/$(existing().coupleId)).data.partnerBId == request.auth.uid)
+          || (incoming().status == 'REVOKED' && request.auth.uid == existing().partnerAId)
+        );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 3. SHARED COUPLE SPACE (MASTER GATE + SYNCHRONOUS 1-TAP UNLINK)
+    // =========================================================================
+
+    match /couples/{coupleId} {
+      allow get: if isValidId(coupleId) && isSignedIn()
+        && (existing().partnerAId == request.auth.uid || existing().partnerBId == request.auth.uid);
+      allow list: if false;
+
+      allow create: if isValidId(coupleId)
+        && isVerifiedUser()
+        && isValidCoupleLink(incoming(), coupleId)
+        && incoming().partnerAId == request.auth.uid
+        && (!('partnerBId' in incoming()) || incoming().partnerBId == null)
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Action-Based Updates + Terminal UNLINKED State Lock
+      allow update: if isValidId(coupleId)
+        && isVerifiedUser()
+        && isValidCoupleLink(incoming(), coupleId)
+        && existing().status != 'UNLINKED'
+        && incoming().id == existing().id
+        && incoming().partnerAId == existing().partnerAId
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Partner B joins PENDING couple via invite code
+          (existing().status == 'PENDING'
+            && request.auth.uid != existing().partnerAId
+            && incoming().partnerBId == request.auth.uid
+            && incoming().status == 'ACTIVE'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['partnerBId', 'partnerBName', 'status', 'updatedAt'])
+            && exists(/databases/$(database)/documents/inviteCodes/$(existing().inviteCode)))
+          ||
+          // Action 2: Either active partner triggers 1-Tap Unlink (terminal)
+          ((existing().partnerAId == request.auth.uid || existing().partnerBId == request.auth.uid)
+            && incoming().status == 'UNLINKED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'unlinkedAt', 'updatedAt']))
+          ||
+          // Action 3: Partner updates their own display name on the couple record
+          (existing().partnerAId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['partnerAName', 'updatedAt']))
+          ||
+          (existing().partnerBId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['partnerBName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      // Tier 2 Shared Manual Cards (Owner sees drafts & shared; active partner sees ONLY approvedByOwner == true)
+      match /manualCards/{cardId} {
+        allow get: if isValidId(coupleId) && isValidId(cardId) && isSignedIn()
+          && isAllowedCoupleParticipant(coupleId)
+          && (existing().ownerId == request.auth.uid || (isActiveCoupleMember(coupleId) && existing().approvedByOwner == true));
+        allow list: if isValidId(coupleId) && isSignedIn()
+          && isAllowedCoupleParticipant(coupleId)
+          && (resource.data.ownerId == request.auth.uid || (isActiveCoupleMember(coupleId) && resource.data.approvedByOwner == true));
+        allow create: if isValidId(coupleId) && isValidId(cardId)
+          && isVerifiedUser()
+          && isValidSharedManualCard(incoming(), coupleId, cardId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAllowedCoupleParticipant(coupleId);
+        allow update: if isValidId(coupleId) && isValidId(cardId)
+          && isVerifiedUser()
+          && isValidSharedManualCard(incoming(), coupleId, cardId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().coupleId == existing().coupleId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['cardType', 'title', 'body', 'approvedByOwner', 'updatedAt'])
+          && isAllowedCoupleParticipant(coupleId);
+        allow delete: if isValidId(coupleId) && isValidId(cardId)
+          && isVerifiedUser()
+          && existing().ownerId == request.auth.uid
+          && isAllowedCoupleParticipant(coupleId);
+      }
+
+      // Partner Gentle Observation Proposals
+      match /proposals/{proposalId} {
+        allow get: if isValidId(coupleId) && isValidId(proposalId) && isSignedIn()
+          && isActiveCoupleMember(coupleId)
+          && (existing().recipientId == request.auth.uid || existing().proposerId == request.auth.uid);
+        allow list: if isValidId(coupleId) && isSignedIn()
+          && isActiveCoupleMember(coupleId)
+          && (resource.data.recipientId == request.auth.uid || resource.data.proposerId == request.auth.uid);
+        allow create: if isValidId(coupleId) && isValidId(proposalId)
+          && isVerifiedUser()
+          && isValidProposal(incoming(), coupleId, proposalId)
+          && incoming().proposerId == request.auth.uid
+          && incoming().status == 'PENDING'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isActiveCoupleMember(coupleId);
+        allow update: if isValidId(coupleId) && isValidId(proposalId)
+          && isVerifiedUser()
+          && isValidProposal(incoming(), coupleId, proposalId)
+          && existing().recipientId == request.auth.uid
+          && existing().status == 'PENDING'
+          && incoming().proposerId == existing().proposerId
+          && incoming().recipientId == existing().recipientId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && isActiveCoupleMember(coupleId);
+        allow delete: if isValidId(coupleId) && isValidId(proposalId)
+          && isVerifiedUser()
+          && existing().recipientId == request.auth.uid
+          && isActiveCoupleMember(coupleId);
+      }
+
+      // Shared Mediation Threads
+      match /threads/{threadId} {
+        allow get: if isValidId(coupleId) && isValidId(threadId) && isSignedIn()
+          && isAllowedCoupleParticipant(coupleId);
+        allow list: if isValidId(coupleId) && isSignedIn()
+          && resource.data.coupleId == coupleId
+          && isAllowedCoupleParticipant(coupleId);
+        allow create: if isValidId(coupleId) && isValidId(threadId)
+          && isVerifiedUser()
+          && isValidConflictThread(incoming(), coupleId, threadId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAllowedCoupleParticipant(coupleId);
+        allow update: if isValidId(coupleId) && isValidId(threadId)
+          && isVerifiedUser()
+          && isValidConflictThread(incoming(), coupleId, threadId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().coupleId == existing().coupleId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topicTags', 'isPerpetualIbctMode', 'perpetualDetectionReason', 'status', 'closureArtifact', 'followupDueAt', 'updatedAt'])
+          && isAllowedCoupleParticipant(coupleId);
+        allow delete: if isValidId(coupleId) && isValidId(threadId)
+          && isVerifiedUser()
+          && isAllowedCoupleParticipant(coupleId);
+      }
+
+      // Author-Signed Curated Shared Turns
+      match /turns/{turnId} {
+        allow get: if isValidId(coupleId) && isValidId(turnId) && isSignedIn()
+          && isAllowedCoupleParticipant(coupleId);
+        allow list: if isValidId(coupleId) && isSignedIn()
+          && resource.data.coupleId == coupleId
+          && isAllowedCoupleParticipant(coupleId);
+        allow create: if isValidId(coupleId) && isValidId(turnId)
+          && isVerifiedUser()
+          && isValidCuratedSharedTurn(incoming(), coupleId, turnId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAllowedCoupleParticipant(coupleId)
+          && exists(/databases/$(database)/documents/couples/$(coupleId)/threads/$(incoming().threadId));
+        allow update: if isValidId(coupleId) && isValidId(turnId)
+          && isVerifiedUser()
+          && isValidCuratedSharedTurn(incoming(), coupleId, turnId)
+          && incoming().authorId == existing().authorId
+          && incoming().threadId == existing().threadId
+          && incoming().coupleId == existing().coupleId
+          && incoming().turnNumber == existing().turnNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isAllowedCoupleParticipant(coupleId)
+          && (
+            // Tier 1 Author: may update own summary wording
+            (existing().authorId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['layeredSummary', 'authorApprovedAt', 'updatedAt']))
+            ||
+            // Tier 2 Partner: may ONLY submit Empathy Gate reflection fields
+            (existing().authorId != request.auth.uid
+              && isActiveCoupleMember(coupleId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['empathyReflectionByPartner', 'empathyVerified', 'empathyFeedback', 'updatedAt']))
+          );
+        allow delete: if isValidId(coupleId) && isValidId(turnId)
+          && isVerifiedUser()
+          && existing().authorId == request.auth.uid
+          && isAllowedCoupleParticipant(coupleId);
+      }
+
+      // Shared Mediator Dual Insights
+      match /insights/{threadId} {
+        allow get: if isValidId(coupleId) && isValidId(threadId) && isSignedIn()
+          && isAllowedCoupleParticipant(coupleId);
+        allow list: if isValidId(coupleId) && isSignedIn()
+          && resource.data.coupleId == coupleId
+          && isAllowedCoupleParticipant(coupleId);
+        allow create: if isValidId(coupleId) && isValidId(threadId)
+          && isVerifiedUser()
+          && isValidMediatorInsight(incoming(), coupleId, threadId)
+          && incoming().updatedAt == request.time
+          && isAllowedCoupleParticipant(coupleId)
+          && exists(/databases/$(database)/documents/couples/$(coupleId)/threads/$(threadId));
+        allow update: if isValidId(coupleId) && isValidId(threadId)
+          && isVerifiedUser()
+          && isValidMediatorInsight(incoming(), coupleId, threadId)
+          && incoming().id == existing().id
+          && incoming().threadId == existing().threadId
+          && incoming().coupleId == existing().coupleId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['issueInsight', 'processInsight', 'perpetualPatternSummary', 'suggestedPaths', 'updatedAt'])
+          && isAllowedCoupleParticipant(coupleId)
+          && exists(/databases/$(database)/documents/couples/$(coupleId)/threads/$(threadId));
+        allow delete: if isValidId(coupleId) && isValidId(threadId)
+          && isVerifiedUser()
+          && isAllowedCoupleParticipant(coupleId);
+      }
+
+      // Calm-Week Positive Rituals (Pulse, Appreciation Wall, Curiosity Cards)
+      match /rituals/{ritualId} {
+        allow get: if isValidId(coupleId) && isValidId(ritualId) && isSignedIn()
+          && isAllowedCoupleParticipant(coupleId)
+          && (existing().authorId == request.auth.uid || existing().sharedWithPartner == true);
+        allow list: if isValidId(coupleId) && isSignedIn()
+          && isAllowedCoupleParticipant(coupleId)
+          && (resource.data.authorId == request.auth.uid || resource.data.sharedWithPartner == true);
+        allow create: if isValidId(coupleId) && isValidId(ritualId)
+          && isVerifiedUser()
+          && isValidPositiveRitual(incoming(), coupleId, ritualId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAllowedCoupleParticipant(coupleId);
+        allow update: if isValidId(coupleId) && isValidId(ritualId)
+          && isVerifiedUser()
+          && isValidPositiveRitual(incoming(), coupleId, ritualId)
+          && incoming().authorId == existing().authorId
+          && incoming().coupleId == existing().coupleId
+          && incoming().ritualType == existing().ritualType
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isAllowedCoupleParticipant(coupleId)
+          && (
+            (existing().authorId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'sharedWithPartner', 'updatedAt']))
+            ||
+            // Active partner may add their response on shared Curiosity cards
+            (existing().ritualType == 'CURIOSITY'
+              && existing().sharedWithPartner == true
+              && isActiveCoupleMember(coupleId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']))
+          );
+        allow delete: if isValidId(coupleId) && isValidId(ritualId)
+          && isVerifiedUser()
+          && existing().authorId == request.auth.uid
+          && isAllowedCoupleParticipant(coupleId);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Attune",
+  "description": "A free, voice-first relationship coaching and multi-turn conflict mediation platform for couples and solo partners.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

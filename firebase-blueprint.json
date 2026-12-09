@@ -1,0 +1,280 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private personal account document strictly readable and writable only by its authenticated owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "coachingDirectness": { "type": "integer" },
+        "intakeCompleted": { "type": "boolean" },
+        "activeCoupleId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "displayName", "coachingDirectness", "intakeCompleted", "createdAt", "updatedAt"]
+    },
+    "PrivateVaultItem": {
+      "title": "PrivateVaultItem",
+      "description": "Tier 1 confidential coaching vault trait strictly isolated to ownerId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["ATTACHMENT", "TRIGGER", "STRENGTH", "BLIND_SPOT", "COACH_NOTE", "OVERRIDDEN_TRAIT"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "confidenceWeight": { "type": "number" },
+        "lastReinforcedAt": { "type": "string", "maxLength": 40 },
+        "deletedByUser": { "type": "boolean" },
+        "graduatedAt": { "type": "string", "maxLength": 40 },
+        "keywords": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "category", "title", "content", "confidenceWeight", "lastReinforcedAt", "deletedByUser", "createdAt", "updatedAt"]
+    },
+    "RawPrivateVent": {
+      "title": "RawPrivateVent",
+      "description": "Unfiltered private conflict vent and safety classification strictly locked to ownerId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inputModality": { "type": "string", "enum": ["VOICE", "TEXT", "CHIPS"] },
+        "arousalLevel": { "type": "integer" },
+        "rawTranscript": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "safetyRegime": { "type": "string", "enum": ["GREEN", "AMBER", "RED"] },
+        "privateCoachingFeedback": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "threadId", "ownerId", "inputModality", "arousalLevel", "rawTranscript", "safetyRegime", "privateCoachingFeedback", "createdAt"]
+    },
+    "PrivateChatMessage": {
+      "title": "PrivateChatMessage",
+      "description": "Private 1-on-1 coaching or voice onboarding message strictly owned by ownerId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channel": { "type": "string", "enum": ["INTAKE", "COACH"] },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "modality": { "type": "string", "enum": ["VOICE", "TEXT", "CHIPS"] },
+        "pedagogicalPushback": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "channel", "role", "text", "createdAt"]
+    },
+    "MicroCheckIn": {
+      "title": "MicroCheckIn",
+      "description": "Private progressive micro check-in card for ownerId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "question": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "options": { "type": "array" },
+        "selectedAnswer": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "question", "options", "createdAt", "updatedAt"]
+    },
+    "InviteCodeRecord": {
+      "title": "InviteCodeRecord",
+      "description": "Lookup document mapping a 6-character couple invite code to a pending couple link.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[A-Z0-9]{6}$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerAId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerAName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["PENDING", "CLAIMED", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "coupleId", "partnerAId", "partnerAName", "status", "createdAt", "updatedAt"]
+    },
+    "CoupleLink": {
+      "title": "CoupleLink",
+      "description": "Master gate record connecting two independent accounts with 1-tap synchronous unlinking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerAId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerAName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "partnerBId": { "type": "string", "maxLength": 128 },
+        "partnerBName": { "type": "string", "maxLength": 80 },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[A-Z0-9]{6}$" },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "UNLINKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "unlinkedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "partnerAId", "partnerAName", "inviteCode", "status", "createdAt", "updatedAt"]
+    },
+    "SharedManualCard": {
+      "title": "SharedManualCard",
+      "description": "Tier 2 How to Work With Me card owned by ownerId; visible to linked partner only when approvedByOwner is true.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cardType": { "type": "string", "enum": ["STRENGTHS_UNDER_STRESS", "HARD_CONVERSATIONS", "REACTIVITY_TRANSLATION", "BEST_REPAIR"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "approvedByOwner": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "coupleId", "cardType", "title", "body", "approvedByOwner", "createdAt", "updatedAt"]
+    },
+    "PartnerProfileProposal": {
+      "title": "PartnerProfileProposal",
+      "description": "Gentle observation proposal submitted by proposerId to recipientId private inbox.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proposerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proposedObservation": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "DECLINED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "coupleId", "proposerId", "recipientId", "proposedObservation", "status", "createdAt", "updatedAt"]
+    },
+    "ConflictThread": {
+      "title": "ConflictThread",
+      "description": "Multi-stage mediation thread scoped to coupleId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "topicTags": { "type": "array" },
+        "isPerpetualIbctMode": { "type": "boolean" },
+        "perpetualDetectionReason": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["INTAKE", "EMPATHY_GATE", "DIALOGUE", "SOLUTIONS", "RESOLVED_ASYNC", "BRIDGED_OFFLINE", "PAUSED_INDIVIDUAL"] },
+        "closureArtifact": { "type": "object" },
+        "followupDueAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "coupleId", "createdBy", "title", "topicTags", "isPerpetualIbctMode", "status", "createdAt", "updatedAt"]
+    },
+    "CuratedSharedTurn": {
+      "title": "CuratedSharedTurn",
+      "description": "Author-signed curated 3-layer turn visible to active couple members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "turnNumber": { "type": "integer" },
+        "layeredSummary": { "type": "object" },
+        "requiresEmpathyGate": { "type": "boolean" },
+        "empathyReflectionByPartner": { "type": "string", "maxLength": 2500 },
+        "empathyVerified": { "type": "boolean" },
+        "empathyFeedback": { "type": "string", "maxLength": 1000 },
+        "authorApprovedAt": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "threadId", "coupleId", "authorId", "turnNumber", "layeredSummary", "requiresEmpathyGate", "empathyVerified", "authorApprovedAt", "createdAt", "updatedAt"]
+    },
+    "SharedMediatorInsight": {
+      "title": "SharedMediatorInsight",
+      "description": "Systemically neutral dual insights derived exclusively from author-approved turns and approved manual cards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issueInsight": { "type": "string", "minLength": 1, "maxLength": 2500 },
+        "processInsight": { "type": "string", "minLength": 1, "maxLength": 2500 },
+        "perpetualPatternSummary": { "type": "string", "maxLength": 1500 },
+        "suggestedPaths": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "threadId", "coupleId", "issueInsight", "processInsight", "suggestedPaths", "updatedAt"]
+    },
+    "PositiveRitual": {
+      "title": "PositiveRitual",
+      "description": "Calm-week positive ritual (Weekly Pulse, Appreciation Wall, or Curiosity Card).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ritualType": { "type": "string", "enum": ["PULSE", "APPRECIATION", "CURIOSITY"] },
+        "payload": { "type": "object" },
+        "sharedWithPartner": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "coupleId", "authorId", "ritualType", "payload", "sharedWithPartner", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account profile strictly scoped to request.auth.uid == userId."
+    },
+    "/users/{userId}/vaultItems/{itemId}": {
+      "schema": { "$ref": "#/entities/PrivateVaultItem" },
+      "description": "Tier 1 Private Coaching Vault traits strictly owned by userId."
+    },
+    "/users/{userId}/rawVents/{ventId}": {
+      "schema": { "$ref": "#/entities/RawPrivateVent" },
+      "description": "Unfiltered raw conflict vents and private coaching feedback strictly owned by userId."
+    },
+    "/users/{userId}/privateChats/{chatId}": {
+      "schema": { "$ref": "#/entities/PrivateChatMessage" },
+      "description": "Voice onboarding and 1-on-1 private coaching transcripts strictly owned by userId."
+    },
+    "/users/{userId}/microCheckIns/{checkInId}": {
+      "schema": { "$ref": "#/entities/MicroCheckIn" },
+      "description": "Private 10-second profile check-ins strictly owned by userId."
+    },
+    "/inviteCodes/{code}": {
+      "schema": { "$ref": "#/entities/InviteCodeRecord" },
+      "description": "Exact-match lookup (no list) mapping a 6-character code to a couple document."
+    },
+    "/couples/{coupleId}": {
+      "schema": { "$ref": "#/entities/CoupleLink" },
+      "description": "Master gate couple link record controlling synchronous access to all shared subcollections."
+    },
+    "/couples/{coupleId}/manualCards/{cardId}": {
+      "schema": { "$ref": "#/entities/SharedManualCard" },
+      "description": "Tier 2 How to Work With Me cards; owner has full control, active partner can read only approvedByOwner == true."
+    },
+    "/couples/{coupleId}/proposals/{proposalId}": {
+      "schema": { "$ref": "#/entities/PartnerProfileProposal" },
+      "description": "Partner gentle observation proposals; recipient decides privately."
+    },
+    "/couples/{coupleId}/threads/{threadId}": {
+      "schema": { "$ref": "#/entities/ConflictThread" },
+      "description": "Shared mediation threads scoped under coupleId Master Gate."
+    },
+    "/couples/{coupleId}/turns/{turnId}": {
+      "schema": { "$ref": "#/entities/CuratedSharedTurn" },
+      "description": "Author-signed shared mediation turns scoped under coupleId Master Gate."
+    },
+    "/couples/{coupleId}/insights/{threadId}": {
+      "schema": { "$ref": "#/entities/SharedMediatorInsight" },
+      "description": "Shared Mediator dual insights scoped under coupleId Master Gate."
+    },
+    "/couples/{coupleId}/rituals/{ritualId}": {
+      "schema": { "$ref": "#/entities/PositiveRitual" },
+      "description": "Calm-Week positive rituals scoped under coupleId Master Gate."
+    }
+  }
+}
